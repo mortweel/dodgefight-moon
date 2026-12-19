@@ -35,35 +35,59 @@
   const keys = {};
 
   /* ---------------- ruce ---------------- */
-  function getHands() {
+  // Vrací jednotný popis obou ovladačů. Čte se z Babylon WebXRInput,
+  // takže funguje pro Quest 3 dot/plus i pro ruce bez ovladačů.
+  function readControllers(ctrls) {
     const out = [];
-    if (!xr || !xr.input || !xr.input.controllers) return out;
-    const ctrls = xr.input.controllers;
+    if (!ctrls) return out;
     for (let i = 0; i < ctrls.length; i++) {
       const c = ctrls[i];
+      const src = c.inputSource || {};
+      const handed = src.handedness || (i === 0 ? "left" : "right");
       const mc = c.motionController;
-      if (!mc) continue;
-      const grip = mc.grip || null;
+      const grip = mc && mc.grip ? mc.grip : null;
       const ptr = c.pointer || null;
       const pos = grip ? grip.globalPosition : ptr ? ptr.globalPosition : null;
-      if (!pos) continue;
 
-      const comps = c.components || {};
-      const trigger = comps["xr-standard-trigger"];
-      const squeeze = comps["xr-standard-squeeze"];
+      const comps = (c.components && Object.keys(c.components).length) ? c.components : (mc && mc.components) || {};
+      const trig = comps["xr-standard-trigger"];
+      const sq = comps["xr-standard-squeeze"];
       const stick = comps["xr-standard-thumbstick"];
+      const btn = (id) => !!(comps[id] && comps[id].pressed);
 
       out.push({
-        id: (c.inputSource && c.inputSource.handedness ? c.inputSource.handedness : "hand") + i,
-        pos: pos.clone(),
-        trigger: !!(trigger && trigger.pressed),
-        grab: !!(squeeze && squeeze.pressed),
-        stickX: stick ? stick.axes.x : 0,
-        stickY: stick ? stick.axes.y : 0,
-        torpPressed: !!(stick && stick.pressed),
+        id: handed + i,
+        handedness: handed,
+        pos: pos ? pos.clone() : null,
+        hasPose: !!pos,
+        trigger: !!(trig && trig.pressed),
+        grab: !!(sq && sq.pressed) || !!(trig && trig.pressed && !pos),
+        stickX: stick && stick.axes ? stick.axes.x : 0,
+        stickY: stick && stick.axes ? stick.axes.y : 0,
+        stickPressed: !!(stick && stick.pressed),
+        a: btn("a-button") || btn("x-button"),
+        b: btn("b-button") || btn("y-button"),
       });
     }
     return out;
+  }
+
+  function getHands() {
+    if (DF.__fakeHands) return DF.__fakeHands; // testovaci hack pro ladění bez headsetu
+    return readControllers(xr && xr.input ? xr.input.controllers : null);
+  }
+
+  /* ---------------- recentrování ---------------- */
+  function recenter() {
+    const cam = scene && scene.activeCamera;
+    if (cam) cam.computeWorldMatrix(true);
+    const head = cam ? cam.globalPosition : null;
+    cockpit.centerOn(head || new V3(0, 1.35, 0));
+    ship.pitch = 0;
+    ship.roll = 0;
+    ship.joy.x = 0;
+    ship.joy.y = 0;
+    if (DF.audio) DF.audio.click();
   }
 
   /* ---------------- update lodi ---------------- */
@@ -90,7 +114,27 @@
     // yaw z levého thumbsticku / klávesnice
     let yawIn = 0;
     const hands = getHands();
-    for (const h of hands) if (h.stickX) yawIn -= h.stickX;
+    let rsx = 0, rsy = 0, sticks = 0, vrFire = false, vrTorp = false, vrBoost = false, trim = 0;
+    for (const h of hands) {
+      if (h.handedness === "left") {
+        if (Math.abs(h.stickX) > 0.12) yawIn += h.stickX;
+        if (h.stickY < -0.65) trim -= dt * 0.45;
+        if (h.stickY > 0.65) trim += dt * 0.45;
+      } else {
+        rsx = h.stickX;
+        rsy = -h.stickY;
+      }
+      if (h.stickPressed) sticks++;
+      if (h.trigger) vrFire = true;
+      if (h.a) vrTorp = true;
+      if (h.b) vrBoost = true;
+    }
+    cockpit.setStickInput(rsx, rsy);
+    if (trim) cockpit.trimHeight(trim);
+    if (sticks >= 2) recenter();
+    ship.vrTrigger = vrFire;
+    if (vrTorp) ship.torpedoQueued = true;
+    if (vrBoost && ship.boost <= 0) ship.boostQueued = true;
     if (keys["q"] || keys["arrowleft"]) yawIn -= 1;
     if (keys["e"] || keys["arrowright"]) yawIn += 1;
     ship.yaw += yawIn * 1.1 * dt;
@@ -127,7 +171,7 @@
     laserCd -= dt;
     torpCd -= dt;
 
-    let wantLaser = ship.laserHeld || keys[" "];
+    let wantLaser = ship.laserHeld || ship.vrTrigger || keys[" "];
     if (ship.fireLaserPulse > 0) {
       ship.fireLaserPulse -= dt;
       wantLaser = true;
@@ -271,8 +315,9 @@
       xr.baseExperience.onStateChangedObservable.add((state) => {
         if (state === BABYLON.WebXRState.IN_XR) {
           document.getElementById("overlay").classList.add("hidden");
-          const head = scene.activeCamera ? scene.activeCamera.globalPosition : null;
-          if (head) cockpit.calibrate(head.y);
+          // póza hlavy je platná az po par snimcich, proto recentrujeme dvakrat
+          setTimeout(recenter, 600);
+          setTimeout(recenter, 1800);
           DF.audio.resume();
         } else if (state === BABYLON.WebXRState.NOT_IN_XR) {
           document.getElementById("overlay").classList.remove("hidden");
@@ -289,7 +334,7 @@
     window.addEventListener("keydown", (ev) => {
       keys[ev.key.toLowerCase()] = true;
       if (ev.key === " ") ev.preventDefault();
-      if (ev.key.toLowerCase() === "r") cockpit.calibrate(scene.activeCamera.globalPosition.y);
+      if (ev.key.toLowerCase() === "r") recenter();
       DF.audio.init();
       DF.audio.resume();
     });
@@ -300,7 +345,7 @@
       DF.audio.init();
       DF.audio.resume();
       document.getElementById("overlay").classList.add("hidden");
-      cockpit.calibrate(1.35);
+      cockpit.setEyeHeight(1.35);
       camera.rotation.x = 0.15;
     });
     canvas.addEventListener("pointerdown", () => {
@@ -326,16 +371,14 @@
       // lehké otřesy kokpitu po zásahu
       hudTick += dt;
       if (ship.lastHitAt && performance.now() - ship.lastHitAt < 400) {
-        cockpit.root.position.x = Math.sin(hudTick * 90) * 0.008;
-        cockpit.root.position.z = Math.cos(hudTick * 110) * 0.006;
+        cockpit.setShake(Math.sin(hudTick * 90) * 0.008, Math.cos(hudTick * 110) * 0.006);
       } else {
-        cockpit.root.position.x *= 0.8;
-        cockpit.root.position.z *= 0.8;
+        cockpit.setShake(0, 0);
       }
     });
 
     // dev hook pro ladění v konzoli
-    DF.debug = { scene: scene, engine: engine, camera: camera, env: env, cockpit: cockpit, combat: combat, ship: ship };
+    DF.debug = { scene: scene, engine: engine, camera: camera, env: env, cockpit: cockpit, combat: combat, ship: ship, recenter: recenter, readControllers: readControllers, get xr() { return xr; } };
 
     engine.runRenderLoop(() => scene.render());
     window.addEventListener("resize", () => engine.resize());
