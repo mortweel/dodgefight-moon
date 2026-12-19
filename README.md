@@ -29,10 +29,14 @@ Na obrazovce počítače jde hrát taky, jen myší/klávesnicí.
 ## Ovládání
 
 ### Quest 3
-- **Levá páčka** – naklápění lodi (pitch + roll)
-- **Pravá páčka doleva/doprava** – zatáčení (yaw)
-- **Knipl** – chyť ho rukou (grip) a nakloň; ovládá stejné osy jako levá páčka
-- **Tlačítka na palubce** – LASER, TORPÉDO, BOOST; zmáčkni je rukou
+- **Pravá páčka** – nahoru/dolů pitch, doleva/doprava roll
+- **Levá páčka** – doleva/doprava zatáčení (yaw), nahoru/dolů výška sedu
+- **Spoušť** – lasery (drž pro palbu)
+- **A / X** – fotonové torpédo, **B / Y** – boost
+- **Grip** – chytit knipl nebo posuvník energie
+- **Obě páčky zmáčknout současně** – vycentrovat kokpit (posadí tě doprostřed a srovná loď)
+- **Knipl** – chyť ho gripem a nakloň; funguje stejně jako pravá páčka
+- **Tlačítka na palubce** – LASER, TORPÉDO, BOOST; zmáčkni je rukou (bez držení spouště)
 - **Posuvník ENERGIE** – chyť knoflík a přetáhni; rozděluje energii mezi štíty, motory a zbraně
 - **Maňásek pro štěstí** – visí na šňůrce vpravo; šťouchni do něj, houpe se
 
