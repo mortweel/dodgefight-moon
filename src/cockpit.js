@@ -306,6 +306,33 @@
       }
     }
 
+    /* ============ POZICE KOKPITU ============ */
+    // základová pozice, do které se přičítá otřes; díky tomu recentrování nesmí
+    // mazat otřesy a otřesy nesmí rozjet kokpit z místa
+    const basePos = new V3(0, -0.22, 0);
+    let shakeX = 0, shakeZ = 0;
+    let stickIn = { x: 0, y: 0 };
+
+    // palubka je v lokálních souřadnicích kolem y = 1.045
+    const DASH_Y = 1.045;
+    const EYE_ABOVE_DASH = 0.33;
+
+    function setEyeHeight(headY) {
+      basePos.y = BABYLON.Scalar.Clamp(headY - DASH_Y - EYE_ABOVE_DASH, -0.9, 0.9);
+    }
+    function trimHeight(dy) {
+      basePos.y = BABYLON.Scalar.Clamp(basePos.y + dy, -1.2, 1.2);
+    }
+    // posadí kokpit tak, aby hráč seděl v jeho středu
+    function centerOn(head) {
+      if (!head) return;
+      basePos.x = head.x;
+      basePos.z = head.z + 0.18;
+      setEyeHeight(head.y);
+    }
+    function setShake(sx, sz) { shakeX = sx; shakeZ = sz; }
+    function setStickInput(x, y) { stickIn.x = x || 0; stickIn.y = y || 0; }
+
     /* ============ INTERAKCE ============ */
     const grabbed = { joystick: null, slider: null };
     const handVel = new Map();
@@ -340,6 +367,7 @@
       }
 
       for (const hand of hands) {
+        if (!hand.pos) continue; // ovladač bez platné pózy přeskočíme
         // rychlost ruky pro šťouchání
         const prev = handVel.get(hand.id);
         if (prev) {
@@ -353,12 +381,12 @@
         const local = toLocal(hand.pos);
 
         /* --- knipl --- */
-        if (!grabbed.joystick && hand.grab && V3.Distance(hand.pos, joyGrip.getAbsolutePosition()) < 0.19) {
+        if (!grabbed.joystick && hand.grab && V3.Distance(hand.pos, joyGrip.getAbsolutePosition()) < 0.28) {
           grabbed.joystick = hand;
           DF.audio.click();
         }
         /* --- posuvník --- */
-        if (!grabbed.slider && hand.grab && V3.Distance(hand.pos, knob.getAbsolutePosition()) < 0.13) {
+        if (!grabbed.slider && hand.grab && V3.Distance(hand.pos, knob.getAbsolutePosition()) < 0.19) {
           grabbed.slider = hand;
           DF.audio.click();
         }
@@ -366,9 +394,9 @@
         /* --- šťouchání tlačítek a maňáska --- */
         if (!hand.trigger) {
           for (const rec of buttons) {
-            if (pokeDistance(hand.pos, rec.mesh, 0.075)) pressButton(rec);
+            if (pokeDistance(hand.pos, rec.mesh, 0.11)) pressButton(rec);
           }
-          if (pokeDistance(hand.pos, mascot, 0.1)) {
+          if (pokeDistance(hand.pos, mascot, 0.14)) {
             if (!hand._mascotCd || hand._mascotCd <= 0) {
               hand._mascotCd = 0.5;
               const sp = V3.Dot(hand.velocity || V3.Zero(), new V3(1, 0, 1));
@@ -395,9 +423,11 @@
         ship.joy.x += (dx - ship.joy.x) * Math.min(1, dt * 18);
         ship.joy.y += (dz - ship.joy.y) * Math.min(1, dt * 18);
       } else {
-        // pružina zpět do středu
-        ship.joy.x += (0 - ship.joy.x) * Math.min(1, dt * 4);
-        ship.joy.y += (0 - ship.joy.y) * Math.min(1, dt * 4);
+        // pružina: bez držení kniplu se vrací do středu, ve VR míří za páčkou
+        const tx = Math.abs(stickIn.x) > 0.12 ? stickIn.x : 0;
+        const ty = Math.abs(stickIn.y) > 0.12 ? stickIn.y : 0;
+        ship.joy.x += (tx - ship.joy.x) * Math.min(1, dt * 6);
+        ship.joy.y += (ty - ship.joy.y) * Math.min(1, dt * 6);
       }
 
       // vizuál kniplu
@@ -522,6 +552,9 @@
 
     /* ============ UPDATE ============ */
     function update(dt) {
+      shakeX *= 0.82;
+      shakeZ *= 0.82;
+      root.position.set(basePos.x + shakeX, basePos.y, basePos.z + shakeZ);
       handleHands(dt);
       hudTimer -= dt;
       if (hudTimer <= 0) {
@@ -530,11 +563,8 @@
       }
     }
 
-    /** Kalibrace výšky podle hráče (stojící vs. sedící). */
-    function calibrate(headY) {
-      const y = BABYLON.Scalar.Clamp(headY - 1.25, -0.45, 0.45);
-      root.position.y = -y * 0.55;
-    }
+    /** Posazení kokpitu podle výšky očí hráče. */
+    function calibrate(headY) { setEyeHeight(headY); }
 
     drawHud();
 
@@ -542,6 +572,11 @@
       root: root,
       update: update,
       calibrate: calibrate,
+      setEyeHeight: setEyeHeight,
+      trimHeight: trimHeight,
+      centerOn: centerOn,
+      setShake: setShake,
+      setStickInput: setStickInput,
       floor: floor,
       getEnergySplit: function () {
         const e = ship.energy;
